@@ -229,12 +229,12 @@ function buildFromQuota(quota, now) {
   payload.extraUsage = quota.extraUsage;
 
   // pace inputs for the 5h window: how long the fixed window has been running
-  // and what the ratio was 5 minutes ago (for the recent-burn pace mode)
+  // and what the ratio was 10 minutes ago (for the recent-burn pace mode)
   if (quota.limit5h && quota.limit5h.resetAt) {
     const resetMs = new Date(quota.limit5h.resetAt).getTime();
     if (Number.isFinite(resetMs)) {
       payload.windowElapsedMs = Math.max(0, Math.min(5 * 3600000, now - (resetMs - 5 * 3600000)));
-      payload.h5Ratio5mAgo = history.valueAt('h5', now - 5 * 60000);
+      payload.h5Ratio10mAgo = history.valueAt('h5', now - 10 * 60000);
     }
   }
 

@@ -48,9 +48,16 @@ Official docs ([membership](https://www.kimi.com/code/docs/en/kimi-code/membersh
 
 - Over 100s with zero metered requests, `resetAt` crept **1 second** (a sliding window would advance ~100s).
 - `resetAt` stays pinned as a future instant; the desktop UI shows "resets in 57m" — a fixed countdown.
-- Consequence: nothing refills inside a window. The widget's session line therefore **projects** `usedRatio / elapsedFraction` ("on track to use N% of window"), it does not assume continuous refill.
+- Consequence: nothing refills inside a window. The session line projects consumption at `resetAt`; it does not assume continuous refill.
 
-Empirical method that settled it: two `curl` polls 100s apart while idle, diff `resetAt`. (Note: `/oauth/usage` curls themselves are not metered; agent model calls are.)
+Pace has three phases (`main.js buildFromQuota` / `renderer/app.js renderQuota`):
+
+- **0–5 min:** always `pace ok`; early bursts would extrapolate absurdly.
+- **5–30 min, or no ten-minute-old sample:** `elapsed = clamp(1 − resetMs/5h, 0.02, 1)` and `projected = usedRatio / elapsed`.
+- **30 min+ with a sample:** `recentDelta = max(0, usedRatio − h5Ratio10mAgo)` and `projected = usedRatio + recentDelta × (resetMs/10min)`. `h5Ratio10mAgo` is linearly interpolated from the one-minute quota history. The 30-minute activation threshold is intentional; only the recent-burn lookback is ten minutes.
+- Verdicts: `projected <= 0.85` = pace ok, `<= 1.0` = tight, otherwise over pace.
+
+Empirical method that settled the fixed-window behavior: two `curl` polls 100s apart while idle, diff `resetAt`. (Note: `/oauth/usage` curls themselves are not metered; agent model calls are.)
 
 ## Monthly budget & pacing math (verified correct 2026-10-31)
 
@@ -87,6 +94,7 @@ Formulas in `main.js buildFromQuota` / `app.js renderQuota`, cross-checked again
 ## Verification toolkit
 
 - `node test-data.js` — exercises `src/quota.js` (live API), `src/wirestats.js` (real logs), `src/history.js` (round-trip + interpolation) without Electron.
+- `node cdp-verify-pace.js <port>` — 9 assertions against the real renderer with synthetic pace payloads. Launch Electron with `--remote-debugging-port=<port> --user-data-dir=.cdp-pace-profile` to avoid colliding with the running widget's profile or touching real settings/history; stop the debug instance and delete the temporary profile afterwards.
 - `node cdp-verify-settings.js <port>` — 35 assertions simulating real slider drags/checkbox clicks over the Chrome DevTools protocol; launches the widget with `--remote-debugging-port`.
 - **CDP verification dirties the REAL settings**: the debug instance uses the same `%APPDATA%\kimi-usage-widget\settings.json` as the user's widget, and the suite leaves it at last-dragged extremes (seen: scale 1.6 / font 18 / opacity 0.2). After every verification run, restore the user's preferred defaults (scale 1.1, fontSize 15, opacity 1.0) in settings.json BEFORE relaunching clean.
 - `node cdp-shot.js <port>` — dumps widget DOM state + captures collapsed/expanded/settings screenshots.
