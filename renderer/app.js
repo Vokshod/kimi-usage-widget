@@ -92,11 +92,11 @@ function renderQuota(p) {
     } else if (elapsedMs < 5 * 60000) {
       // too early to judge: a burst in the first minutes would project absurdly
       paceEl.innerHTML = '<span class="ok">pace ok</span> · on pace';
-    } else if (elapsedMs >= 30 * 60000 && typeof p.h5Ratio30mAgo === 'number') {
-      // recent-burn mode: extrapolate the last 30 minutes of consumption over
+    } else if (elapsedMs >= 30 * 60000 && typeof p.h5Ratio5mAgo === 'number') {
+      // recent-burn mode: extrapolate the last 5 minutes of consumption over
       // the remaining window — reflects the CURRENT pace, not the window average
-      const recentDelta = Math.max(0, r - p.h5Ratio30mAgo);
-      const projected = r + recentDelta * (resetMs / (30 * 60000));
+      const recentDelta = Math.max(0, r - p.h5Ratio5mAgo);
+      const projected = r + recentDelta * (resetMs / (5 * 60000));
       const projPct = Math.round(projected * 100);
       if (projected <= 0.85) {
         paceEl.innerHTML = `<span class="ok">pace ok</span> · on track to use ${projPct}% at current pace`;
