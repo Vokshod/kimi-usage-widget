@@ -61,6 +61,7 @@ function barClass(ratio) {
 
 function renderQuota(p) {
   lastQuota = p;
+  if (p.autostartLabel) $('set-autostart-label').textContent = p.autostartLabel;
   const err = $('error');
   // p.stale: refresh failed transiently (upstream blip) but last-good quota is
   // served — deliberately silent, it self-heals next poll and isn't worth a banner

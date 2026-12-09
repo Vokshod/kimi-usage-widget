@@ -61,6 +61,11 @@ const check = (name, cond, detail) => {
     bodyFont: getComputedStyle(document.body).fontSize,
   })`));
 
+  const initial = await evalJs('window.widget.getInitial()');
+  check('autostart label payload', initial.autostartLabel === 'Launch at Windows login', String(initial.autostartLabel));
+  const renderedAutostartLabel = await evalJs(`document.getElementById('set-autostart-label')?.textContent`);
+  check('rendered autostart label', renderedAutostartLabel === 'Launch at Windows login', String(renderedAutostartLabel));
+
   await click('btn-settings'); // open panel so sliders exist & are visible
   await new Promise((r) => setTimeout(r, 300));
   // establish the true base dpr at zoom 1.0 first (window may sit on either monitor)

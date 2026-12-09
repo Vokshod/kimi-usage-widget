@@ -3,10 +3,10 @@
 const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { execFile } = require('child_process');
 const { fetchQuota, fetchQuotaCloud } = require('./src/quota');
 const { aggregateWireStats } = require('./src/wirestats');
 const { QuotaHistory } = require('./src/history');
+const { createPlatform } = require('./src/platform');
 
 const POLL_MS = 60000;
 
@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = {
   fontSize: 15,        // base font size in px
   opacity: 1.0,        // window opacity 0.2..1
   alwaysOnTop: true,
-  autostart: false,    // launch hidden at Windows login (startup-folder shortcut)
+  autostart: false,    // launch at OS login (Windows startup shortcut / macOS login item)
   compact: false,      // bars only, no countdown text
   vertical: false,     // slim vertical layout (narrow window, vertical bars); goes wide for details/settings
   warnAt: 0.75,
@@ -33,6 +33,7 @@ let settingsFile = null;
 let history = null;
 let pollTimer = null;
 let lastQuota = null;
+let platform = null;
 
 function loadSettings() {
   try {
@@ -63,40 +64,6 @@ function saveSettings() {
   } catch (_) { /* ignore */ }
 }
 
-// ---------- Windows autostart (startup-folder shortcut -> hidden VBS launch) ----------
-function autostartLnkPath() {
-  return path.join(
-    app.getPath('appData'),
-    'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup',
-    'Kimi Usage Widget.lnk'
-  );
-}
-
-function autostartEnabled() {
-  try { return fs.existsSync(autostartLnkPath()); } catch (_) { return false; }
-}
-
-function setAutostart(on) {
-  const lnk = autostartLnkPath();
-  if (!on) {
-    try { fs.unlinkSync(lnk); } catch (_) { /* not there */ }
-    return;
-  }
-  const proj = __dirname;
-  const vbs = path.join(proj, 'Kimi Usage Widget.vbs');
-  const icon = path.join(proj, 'assets', 'icon.ico');
-  const ps = [
-    `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${lnk}')`,
-    `$s.TargetPath = 'C:\\Windows\\System32\\wscript.exe'`,
-    `$s.Arguments = '"${vbs}"'`,
-    `$s.WorkingDirectory = '${proj}'`,
-    `$s.IconLocation = '${icon},0'`,
-    `$s.Description = 'Kimi Code usage widget'`,
-    `$s.Save()`,
-  ].join('; ');
-  execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], () => { /* best effort */ });
-}
-
 function applyWindowSettings() {
   if (!win) return;
   win.setAlwaysOnTop(settings.alwaysOnTop, 'screen-saver');
@@ -108,26 +75,10 @@ function applyWindowSettings() {
 let targetW = null;
 let targetH = null;
 
-// Resize with read-back verification: some platform paths (transparent windows,
-// cross-monitor DPI) silently ignore setSize. Escalate through known-good
-// strategies until the size sticks (max 4 attempts).
+// Resize with read-back verification where the platform requires it.
 function setSizeVerified(w, h) {
   if (!win) return;
-  // NOTE: never toggle setResizable here — going resizable=false freezes
-  // min=max at the current size (Chromium SetMinMaxSizeToCurrent), poisoning
-  // every later resize. If the platform ignores the first three strategies,
-  // hiding before the resize clears whatever DWM state blocks it.
-  const attempts = [
-    () => { const b = win.getBounds(); win.setBounds({ ...b, width: w, height: h }); },
-    () => win.setSize(w, h),
-    () => win.setContentSize(w, h),
-    () => { win.hide(); win.setSize(w, h); win.show(); },
-  ];
-  for (const attempt of attempts) {
-    attempt();
-    const [aw, ah] = win.getSize();
-    if (Math.abs(aw - w) <= 2 && Math.abs(ah - h) <= 2) return;
-  }
+  platform.setWindowSize(win, w, h);
 }
 
 // content widths in unzoomed CSS px: normal horizontal layout vs slim vertical
@@ -214,13 +165,13 @@ function buildPayload(quota) {
     return payload;
   }
   if (!quota.ok) {
-    return { ok: false, fetchedAt: now, settings, error: quota.message || 'Unknown error' };
+    return { ok: false, fetchedAt: now, settings, autostartLabel: platform.autostartLabel, error: quota.message || 'Unknown error' };
   }
   return buildFromQuota(quota, now);
 }
 
 function buildFromQuota(quota, now) {
-  const payload = { ok: true, fetchedAt: now, settings };
+  const payload = { ok: true, fetchedAt: now, settings, autostartLabel: platform.autostartLabel };
   payload.kind = quota.kind;
   payload.source = quota.source || 'local';
   payload.limit5h = quota.limit5h;
@@ -292,6 +243,7 @@ function createWindow() {
     },
   });
 
+  platform.configureWindow(win);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => {
     win.show();
@@ -303,7 +255,8 @@ function createWindow() {
 }
 
 function createTray() {
-  const img = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icon.ico'));
+  const img = nativeImage.createFromPath(platform.trayIconPath);
+  if (platform.isMac) img.setTemplateImage(true);
   tray = new Tray(img);
   tray.setToolTip('Kimi Usage Widget');
   tray.on('click', () => toggleWindow());
@@ -327,8 +280,8 @@ function updateTrayMenu() {
       click: (i) => { settings.alwaysOnTop = i.checked; saveSettings(); applyWindowSettings(); send('settings', settings); updateTrayMenu(); },
     },
     {
-      label: 'Launch at Windows login', type: 'checkbox', checked: !!settings.autostart,
-      click: (i) => { settings.autostart = i.checked; saveSettings(); setAutostart(i.checked); send('settings', settings); updateTrayMenu(); },
+      label: platform.autostartLabel, type: 'checkbox', checked: !!settings.autostart,
+      click: (i) => { settings.autostart = i.checked; saveSettings(); platform.setAutostart(i.checked); send('settings', settings); updateTrayMenu(); },
     },
     { type: 'separator' },
     { label: 'Quit', click: () => app.quit() },
@@ -337,7 +290,7 @@ function updateTrayMenu() {
 }
 
 // ---------------- IPC ----------------
-ipcMain.handle('get-initial', () => ({ settings, quota: buildPayload(lastQuota || { ok: false, message: 'Not fetched yet' }) }));
+ipcMain.handle('get-initial', () => ({ settings, autostartLabel: platform.autostartLabel, quota: buildPayload(lastQuota || { ok: false, message: 'Not fetched yet' }) }));
 ipcMain.handle('get-stats', () => buildStatsPayload());
 ipcMain.handle('refresh', () => pollOnce());
 ipcMain.handle('set-setting', (_e, key, value) => {
@@ -362,7 +315,7 @@ ipcMain.handle('set-setting', (_e, key, value) => {
   applyWindowSettings();
   if (key === 'scale') applyScale();
   if (key === 'pollMinutes') restartPolling();
-  if (key === 'autostart') setAutostart(!!settings.autostart);
+  if (key === 'autostart') platform.setAutostart(!!settings.autostart);
   if (key === 'apiToken') {
     // source changed: discard in-flight + cached quota from the old source and re-poll
     sourceGen++;
@@ -406,11 +359,13 @@ ipcMain.on('window-hide', () => win && win.hide());
 ipcMain.on('window-quit', () => app.quit());
 
 app.whenReady().then(() => {
+  platform = createPlatform({ app, projectDir: __dirname });
+  platform.configureApp();
   settingsFile = path.join(app.getPath('userData'), 'settings.json');
   loadSettings();
-  // autostart state is owned by the startup-folder shortcut: if the user
-  // removed it manually, reflect that instead of resurrecting it
-  settings.autostart = autostartEnabled();
+  // Autostart state is owned by the OS: if the user removes it manually,
+  // reflect that instead of resurrecting it.
+  settings.autostart = platform.autostartEnabled();
   history = new QuotaHistory(path.join(app.getPath('userData'), 'quota-history.json'));
   createWindow();
   createTray();

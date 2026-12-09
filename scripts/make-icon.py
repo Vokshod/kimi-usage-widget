@@ -44,6 +44,27 @@ def draw_master() -> Image.Image:
     return img
 
 
+def draw_menubar(size: int) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    bar_h = max(2, round(size * 0.18))
+    gap = max(1, round(size * 0.12))
+    top_y = (size - (2 * bar_h + gap)) // 2
+    x0 = round(size * 0.15)
+    d.rounded_rectangle(
+        [x0, top_y, round(size * 0.85), top_y + bar_h],
+        radius=bar_h // 2,
+        fill=(0, 0, 0, 255),
+    )
+    bottom_y = top_y + bar_h + gap
+    d.rounded_rectangle(
+        [x0, bottom_y, round(size * 0.65), bottom_y + bar_h],
+        radius=bar_h // 2,
+        fill=(0, 0, 0, 255),
+    )
+    return img
+
+
 def main():
     master = draw_master()
     master.save("assets/icon-preview.png")
@@ -53,7 +74,11 @@ def main():
         format="ICO",
         sizes=[(s, s) for s in SIZES],
     )
+    master.save("assets/icon.icns", format="ICNS")
+    draw_menubar(18).save("assets/menubarTemplate.png")
+    draw_menubar(36).save("assets/menubarTemplate@2x.png")
     print(f"assets/icon.ico written ({len(SIZES)} sizes)")
+    print("assets/icon.icns and menu-bar template PNGs written")
 
 
 if __name__ == "__main__":
